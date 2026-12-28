@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,6 +55,22 @@ def daily(symbol: str = "BTCUSDT") -> dict[str, np.ndarray]:
     rows = _cached(f"{symbol}_1d.json", fetch)
     a = np.array(rows, dtype=float)
     return {"day": (a[:, 0] // 86_400_000).astype("int64").astype("datetime64[D]"), "close": a[:, 1]}
+
+
+def hourly(symbol: str = "BTCUSDT") -> dict[str, np.ndarray]:
+    """All closed hourly candles of a Binance spot pair: hour (hours since epoch, UTC), open, high, low, close."""
+    def fetch():
+        now, step = int(time.time() * 1000), 1000 * 3_600_000
+        first = _get(BINANCE, {"symbol": symbol, "interval": "1h", "startTime": 0, "limit": 1})[0][0]
+
+        def page(start):
+            return _get(BINANCE, {"symbol": symbol, "interval": "1h", "startTime": start,
+                                  "endTime": start + step - 1, "limit": 1000})
+        with ThreadPoolExecutor(6) as pool:
+            pages = pool.map(page, range(first, now, step))
+            return [[k[0] // 3_600_000] + [float(v) for v in k[1:5]] for p in pages for k in p if k[6] < now]
+    a = np.array(_cached(f"{symbol}_1h.json", fetch), dtype=float)
+    return {"hour": a[:, 0].astype("int64"), "open": a[:, 1], "high": a[:, 2], "low": a[:, 3], "close": a[:, 4]}
 
 
 def fear_greed() -> dict[str, np.ndarray]:
